@@ -62,6 +62,8 @@ GPU.Engine = (function () {
       meter: { cell: null, holdStart: 0, shownUntil: 0 },
       meterSeen: {},  // ячейка → оператор увидел на счётчике ≥ 1000 Вт
       dcExtraLoad: 0,
+      noise: {},      // канал → { x, y }: плавный шум датчиков
+      det: { nextAt: 0, startAt: 0, cyl: 0, alarmed: false, count: 0 }, // ложная детонация
       fired: {},
       errors: 0,
       startedRealAt: Date.now(), finishedRealAt: 0,
@@ -140,6 +142,96 @@ GPU.Engine = (function () {
     } else {
       s.p1 = 0;
     }
+  }
+
+  /* ---------- шум датчиков ---------- */
+  function gauss() {
+    const u = Math.max(Math.random(), 1e-9), v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  // Процесс Орнштейна — Уленбека с дополнительным сглаживанием: медленные плавные колебания
+  // со средним отклонением около 1. Масштаб каждого канала задаётся при чтении.
+  function noiseStep(name, tau, dt) {
+    const n = s.noise[name] || (s.noise[name] = { x: 0, y: 0 });
+    n.x += (-n.x / tau) * dt + Math.sqrt(2 * dt / tau) * gauss();
+    n.y += (n.x - n.y) * Math.min(1, dt / (tau * 0.4));
+  }
+  function noise(name) { return s.noise[name] ? s.noise[name].y : 0; }
+
+  function noiseTick(dt) {
+    const N = D.noise;
+    noiseStep('cyl', N.cyl.tau, dt);
+    noiseStep('exh', N.exh.tau, dt);
+    noiseStep('p1', N.p1.tau, dt);
+    OTHERS.forEach(m => noiseStep('p_' + m, N.other.tau, dt));
+    noiseStep('meter', N.meter.tau, dt);
+  }
+
+  // Амплитуда шума температуры растёт по мере прогрева.
+  function tempSd(t, ch) {
+    const k = Math.min(Math.max((t - D.temps.ambient) / (400 - D.temps.ambient), 0), 1);
+    return ch.sdCold + (ch.sdHot - ch.sdCold) * k;
+  }
+
+  /* ---------- ложная детонация (сбой датчика) ---------- */
+  function detSchedule(nowReal) {
+    const G = D.detonation;
+    s.det.nextAt = nowReal + (G.minGapSec + Math.random() * (G.maxGapSec - G.minGapSec)) * 1000;
+  }
+
+  // Добавка к показанию T цилиндров во время скачка, °C.
+  function detOffset(nowReal) {
+    const d = s.det, G = D.detonation;
+    if (!d.startAt) return 0;
+    const t = nowReal - d.startAt;
+    const peak = G.peakC - s.tCyl;
+    if (t < G.riseMs) return peak * (t / G.riseMs);
+    if (t < G.riseMs + G.holdMs) return peak;
+    if (t < G.riseMs + G.holdMs + G.fallMs) return peak * (1 - (t - G.riseMs - G.holdMs) / G.fallMs);
+    return 0;
+  }
+
+  function detTick(nowReal) {
+    const d = s.det, G = D.detonation;
+    const eligible = !s.failed && !s.done && s.engine === 'running' && s.tCyl >= G.minTempC;
+    if (!eligible) { if (!d.startAt) d.nextAt = 0; }
+    else if (!d.nextAt && !d.startAt) detSchedule(nowReal);
+    else if (!d.startAt && nowReal >= d.nextAt) {
+      d.startAt = nowReal;
+      d.alarmed = false;
+      d.cyl = 1 + Math.floor(Math.random() * G.cylinders);
+      d.count++;
+    }
+    if (!d.startAt) return;
+    const t = nowReal - d.startAt;
+    if (!d.alarmed && t >= G.riseMs) {
+      d.alarmed = true;
+      if (!s.alarm) s.alarm = { text: `Детонация, цилиндр ${d.cyl}`, kind: 'sensor' };
+      Log.error(`АВАРИЯ: Детонация, цилиндр ${d.cyl}. T цилиндров на датчике ${G.peakC} °C. Сбросьте аварию.`);
+    }
+    if (t >= G.riseMs + G.holdMs + G.fallMs) {
+      d.startAt = 0;
+      Log.warning(`T цилиндров вернулась к ${Math.round(s.tCyl)} °C за доли секунды: похоже на сбой датчика детонации.`);
+      detSchedule(nowReal);
+    }
+  }
+
+  // Показания, которые видит оператор: истинное значение + шум (+ скачок детонации).
+  function display(nowReal, power) {
+    const N = D.noise;
+    const sdP1 = s.p1 > 0.5 ? s.p1 * N.p1.sdRel + N.p1.sdMin : 0;
+    const p1 = s.p1 > 0 ? Math.max(0, s.p1 + noise('p1') * sdP1) : 0;
+    const disp = {
+      rpm: s.rpm,
+      cyl: s.tCyl + noise('cyl') * tempSd(s.tCyl, N.cyl) + detOffset(nowReal),
+      exh: s.tExh + noise('exh') * tempSd(s.tExh, N.exh),
+      p1,
+      power: { [OP]: p1 },
+      spike: !!s.det.startAt,
+    };
+    OTHERS.forEach(m => { disp.power[m] = Math.max(0, power[m] + noise('p_' + m) * N.other.sd); });
+    return disp;
   }
 
   /* ---------- проверки регламента ---------- */
@@ -234,7 +326,7 @@ GPU.Engine = (function () {
     const M = D.meter;
     const t = (nowReal - t0) / 1000;
     const base = M.maxW * Math.min(t / M.rampSec, 1);
-    const ripple = base > 0 ? 15 * Math.sin(nowReal / 700 + cell.length) : 0;
+    const ripple = base > 0 ? noise('meter') * D.noise.meter.sd : 0;
     return Math.max(0, Math.round(base + ripple));
   }
 
@@ -290,6 +382,8 @@ GPU.Engine = (function () {
     lastReal = nowReal;
     s.simTime += dtReal * speed;
     physics(dtReal * speed);
+    noiseTick(dtReal);
+    detTick(nowReal);
     meterTick(nowReal);
     if (!s.failed && !s.done) checks(nowReal);
     emit();
@@ -527,6 +621,9 @@ GPU.Engine = (function () {
   function hint() {
     if (s.failed) return 'Сценарий остановлен аварией. Нажмите «Перезапуск».';
     if (s.done) return 'Сценарий завершён. ГПУ в работе.';
+    if (s.alarm && s.alarm.kind === 'sensor') {
+      return `${s.alarm.text}: скачок на датчике и мгновенный возврат, это сбой датчика. Нажмите «Сброс аварии».`;
+    }
     switch (s.step) {
       case 1: return 'Нажмите «Ввести стартеры».';
       case 2: return s.alarm ? 'Сбросьте аварию и снова нажмите «Старт».' : 'Нажмите «Старт» на DEIF.';
@@ -577,9 +674,10 @@ GPU.Engine = (function () {
 
     const live = !s.failed && !s.done;
     const mode = setpointMode();
+    const disp = display(nowReal, power);
     return {
       s, D, OP, OTHERS, titles: TITLES, speed,
-      load, power, running, feeders, powered,
+      load, power, running, feeders, powered, disp,
       available: (opInGroup ? 3 : 2) * D.genNominal,
       hint: hint(),
       gas: s.gasMilli / 1000,
@@ -614,7 +712,7 @@ GPU.Engine = (function () {
   function init() {
     s = fresh();
     lastReal = Date.now();
-    setInterval(tick, 100);
+    setInterval(tick, 50); // 50 мс: чтобы скачок детонации 0,3 с был виден по кадрам
   }
 
   return {

@@ -63,15 +63,16 @@
   function renderDeif(v, exp) {
     const s = v.s, D = v.D;
     $('r-rpm').textContent = Math.round(s.rpm);
-    $('r-cyl').textContent = Math.round(s.tCyl);
-    $('r-exh').textContent = Math.round(s.tExh);
-    $('r-pact').textContent = s.p1 < 10 && s.p1 > 0 ? fmt(s.p1, 1) : kw(s.p1);
+    const dv = v.disp;
+    $('r-cyl').textContent = Math.round(dv.cyl);
+    $('r-exh').textContent = Math.round(dv.exh);
+    $('r-pact').textContent = dv.p1 < 10 && dv.p1 > 0 ? fmt(dv.p1, 1) : kw(dv.p1);
     $('r-starters').textContent = s.startersIn ? 'в цепи' : 'отключены';
 
     const cylBox = $('r-cyl').parentElement;
-    const cylOk = s.tCyl >= D.temps.cylMin && s.tCyl <= D.temps.cylMax;
-    cylBox.className = 'readout ' + (cylOk ? 'ok' : s.tCyl > D.temps.cylMax ? 'bad' : '');
-    $('r-exh').parentElement.className = 'readout ' + (s.tExh >= D.temps.exhaustReady ? 'ok' : '');
+    const cylOk = dv.cyl >= D.temps.cylMin && dv.cyl <= D.temps.cylMax;
+    cylBox.className = 'readout ' + (cylOk ? 'ok' : dv.cyl > D.temps.cylMax ? 'bad' : '');
+    $('r-exh').parentElement.className = 'readout ' + (dv.exh >= D.temps.exhaustReady ? 'ok' : '');
     $('r-rpm').parentElement.className = 'readout ' +
       (s.startersIn && s.rpm >= 1300 ? 'bad' : s.startersIn && s.rpm >= D.rpm.starterOffMin ? 'warn' : s.rpm >= D.rpm.nominal ? 'ok' : '');
     $('r-starters').parentElement.className = 'readout ' + (s.startersIn && s.engine === 'running' ? 'warn' : '');
@@ -120,8 +121,9 @@
       const st = m === v.OP
         ? (s.breaker === 'closed' ? 'в группе' : s.breaker === 'sync' ? 'синхр.' : s.engine === 'running' ? 'работает' : 'стоп')
         : 'в группе';
-      const pct = v.power[m] / v.D.genNominal * 100;
-      return `<tr><td>${m}${m === v.OP ? ' (вы)' : ''}</td><td>${st}</td><td>${kw(v.power[m])}</td><td>${fmt(pct)} %</td></tr>`;
+      const pw = v.disp.power[m];
+      const pct = pw / v.D.genNominal * 100;
+      return `<tr><td>${m}${m === v.OP ? ' (вы)' : ''}</td><td>${st}</td><td>${kw(pw)}</td><td>${fmt(pct)} %</td></tr>`;
     }).join('');
     $('pms-table').innerHTML = `<table><tr><th>ГПУ</th><th>Состояние</th><th>P, кВт</th><th>Загрузка</th></tr>${rows}
       <tr><td>Станция</td><td></td><td>${kw(v.load)}</td><td>из ${kw(v.available)}</td></tr></table>`;
@@ -142,7 +144,7 @@
       const links = s.links[m].length ? s.links[m].join(', ') : 'нет';
       return `<div class="machine ${op ? 'op' : ''}">
         <h3>${m}<span class="state ${state}">${label}</span></h3>
-        <div class="big">${kw(v.power[m])} кВт</div>
+        <div class="big">${kw(v.disp.power[m])} кВт</div>
         <div class="row"><span>Родные ячейки включены</span><b>${nativeOn}/4</b></div>
         <div class="row"><span>Подвязаны соседние</span><b>${s.links[m].length}/4</b></div>
         <div class="row"><span>Подвязки</span><b>${links}</b></div>
@@ -259,8 +261,8 @@
           ? '5г1 не в группе'
           : `Включить при P act 50 кВт (сейчас ${kw(s.p1)} кВт), не позже 200 кВт`;
     $('dc-load').textContent = kw(v.load);
-    $('loadbar-fill').style.width = Math.min(100, s.p1 / 1400 * 100) + '%';
-    $('loadbar-text').textContent = `${kw(s.p1)} кВт`;
+    $('loadbar-fill').style.width = Math.min(100, v.disp.p1 / 1400 * 100) + '%';
+    $('loadbar-text').textContent = `${kw(v.disp.p1)} кВт`;
   }
 
   /* ---------- шапка, шаги, подвал ---------- */

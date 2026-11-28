@@ -22,7 +22,7 @@ GPU.Charts = (function () {
       note: 'жёлтая зона: стартеры можно отключать',
     },
     {
-      title: 'Температуры 5г1, °C', yMax: 550, step: 100,
+      title: 'Температуры 5г1, °C', yMax: 550, step: 100, autoMax: true,
       series: [
         { key: 'cyl', color: C.orange, label: 'Цилиндры', digits: 0 },
         { key: 'exh', color: C.red, label: 'Выхлоп', digits: 0 },
@@ -46,6 +46,7 @@ GPU.Charts = (function () {
   ];
 
   let hist = [];
+  let spikeTail = 0;
   let charts = [];
   let lastDraw = 0;
 
@@ -62,16 +63,16 @@ GPU.Charts = (function () {
   }
 
   function sample(v) {
-    const s = v.s;
+    const s = v.s, d = v.disp;
     const [m2, m3] = v.OTHERS;
     return {
       t: s.simTime,
-      rpm: s.rpm,
-      cyl: s.tCyl,
-      exh: s.tExh,
-      p1: v.power[v.OP],
-      p2: v.power[m2],
-      p3: v.power[m3],
+      rpm: d.rpm,
+      cyl: d.cyl,
+      exh: d.exh,
+      p1: d.power[v.OP],
+      p2: d.power[m2],
+      p3: d.power[m3],
       target: s.breaker === 'closed' ? s.setpoint * v.D.powerShare : null,
     };
   }
@@ -80,9 +81,15 @@ GPU.Charts = (function () {
     const now = v.s.simTime;
     let last = hist[hist.length - 1];
     if (last && now < last.t) { hist = []; last = undefined; } // перезапуск сценария
-    if (!last || now - last.t >= 1) {
-      hist.push(sample(v));
-      if (hist.length > MAX_POINTS) hist.shift();
+    // Обычно точка раз в 1 с времени сценария. Во время скачка детонации и сразу после него
+    // пишем каждый кадр, иначе пик 0,3 с потеряется между точками.
+    const spike = v.disp.spike;
+    if (!last || now - last.t >= 1 || spike || spikeTail > 0) {
+      if (!last || now > last.t) {
+        hist.push(sample(v));
+        if (hist.length > MAX_POINTS) hist.shift();
+      }
+      spikeTail = spike ? 3 : Math.max(0, spikeTail - 1);
     }
     const real = Date.now();
     if (real - lastDraw < DRAW_EVERY_MS) return;
@@ -121,8 +128,19 @@ GPU.Charts = (function () {
     const pw = w - L - R, ph = h - T - B;
     const xMin = Math.max(0, now - WINDOW);
     const xMax = Math.max(xMin + 60, now);
+    // Шкала Y расширяется, если в окне есть выброс выше обычного предела (скачок детонации).
+    let yMax = def.yMax;
+    if (def.autoMax) {
+      let peak = 0;
+      for (const p of hist) {
+        if (p.t < xMin - 1) continue;
+        def.series.forEach(sr => { if (p[sr.key] != null && p[sr.key] > peak) peak = p[sr.key]; });
+      }
+      if (peak > yMax) yMax = Math.ceil(peak / 200) * 200;
+    }
+    const yStep = yMax > def.yMax ? 200 : def.step;
     const X = t => L + (t - xMin) / (xMax - xMin) * pw;
-    const Y = y => T + ph - Math.min(Math.max(y, 0), def.yMax) / def.yMax * ph;
+    const Y = y => T + ph - Math.min(Math.max(y, 0), yMax) / yMax * ph;
 
     g.font = '10px ui-monospace, Consolas, monospace';
     g.textBaseline = 'middle';
@@ -135,7 +153,7 @@ GPU.Charts = (function () {
     // Сетка и шкала Y
     g.lineWidth = 1;
     g.textAlign = 'right';
-    for (let y = 0; y <= def.yMax; y += def.step) {
+    for (let y = 0; y <= yMax; y += yStep) {
       const py = Math.round(Y(y)) + 0.5;
       g.strokeStyle = C.grid;
       g.beginPath(); g.moveTo(L, py); g.lineTo(L + pw, py); g.stroke();
