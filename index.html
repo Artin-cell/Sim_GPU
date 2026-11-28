@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Тренажёр запуска ГПУ — DEIF AGC 150 PMS lite</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="header">
+  <div class="brand">
+    <h1>Тренажёр запуска ГПУ 5г1</h1>
+    <span class="badge">DEIF AGC 150 PMS lite</span>
+  </div>
+  <div class="progress">
+    <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+    <div id="step-label" class="step-label"></div>
+  </div>
+  <div class="header-actions">
+    <label class="speed">Ускорение времени
+      <select id="speed">
+        <option value="1">×1</option>
+        <option value="5">×5</option>
+        <option value="10">×10</option>
+      </select>
+    </label>
+    <button id="btn-restart" class="btn btn-danger">Перезапуск</button>
+  </div>
+</header>
+
+<div id="hint" class="hint-bar"></div>
+
+<main class="main">
+  <!-- Панель DEIF -->
+  <section class="panel deif">
+    <h2>DEIF AGC 150 — 5г1</h2>
+
+    <div class="leds">
+      <div class="led-row"><span id="led-engine" class="led"></span>Двигатель</div>
+      <div class="led-row"><span id="led-gen" class="led"></span>Генератор V/Hz</div>
+      <div class="led-row"><span id="led-cb" class="led"></span>Автомат генератора</div>
+      <div class="led-row"><span id="led-alarm" class="led"></span>Авария</div>
+    </div>
+
+    <div class="readouts">
+      <div class="readout"><span>Обороты</span><b id="r-rpm">0</b><i>об/мин</i></div>
+      <div class="readout"><span>T цилиндров</span><b id="r-cyl">20</b><i>°C · 330–400</i></div>
+      <div class="readout"><span>T выхлопа</span><b id="r-exh">20</b><i>°C · ≥ 400</i></div>
+      <div class="readout"><span>P act</span><b id="r-pact">0</b><i>кВт</i></div>
+      <div class="readout dim"><span>T масла до насоса</span><b>—</b><i>°C</i></div>
+      <div class="readout dim"><span>T масла после насоса</span><b>—</b><i>°C</i></div>
+      <div class="readout dim"><span>Давление масла</span><b>—</b><i>бар</i></div>
+      <div class="readout"><span>Стартеры</span><b id="r-starters">—</b><i></i></div>
+    </div>
+
+    <div class="control">
+      <div class="control-title">Setpoint, кВт</div>
+      <div class="control-row">
+        <button id="sp-down" class="btn btn-sm">−50</button>
+        <input id="sp-input" type="number" min="0" max="2000" step="1" value="0" inputmode="numeric">
+        <button id="sp-up" class="btn btn-sm">+50</button>
+        <button id="sp-confirm" class="btn btn-sm btn-success">Готово</button>
+      </div>
+      <div id="sp-note" class="control-note"></div>
+    </div>
+
+    <div class="control">
+      <div class="control-title">Газ <small>(опционально, пока ни на что не влияет)</small></div>
+      <div class="control-row">
+        <button id="gas-down" class="btn btn-sm">−0,005</button>
+        <output id="gas-value">0,000</output>
+        <button id="gas-up" class="btn btn-sm">+0,005</button>
+      </div>
+    </div>
+
+    <div class="buttons">
+      <button id="b-starters-in" class="btn btn-primary">Ввести стартеры</button>
+      <button id="b-start" class="btn btn-success">Старт</button>
+      <button id="b-starters-off" class="btn btn-warning">Отключить стартеры</button>
+      <button id="b-stop" class="btn">Стоп</button>
+      <button id="b-enter" class="btn btn-success wide">Ввод в группу</button>
+      <button id="b-reset" class="btn">Сброс аварии</button>
+      <button id="b-emergency" class="btn btn-danger">Аварийный останов</button>
+    </div>
+    <div id="alarm-box" class="alarm-box" hidden></div>
+
+    <div class="pms">
+      <div class="control-title">PMS lite: обзор станции</div>
+      <div id="pms-table"></div>
+    </div>
+  </section>
+
+  <!-- Машзал / ТП -->
+  <section class="panel center">
+    <div class="tabs">
+      <button id="tab-hall" class="tab active">Машзал</button>
+      <button id="tab-tp" class="tab">ТП (ячейки)</button>
+      <button id="b-go-tp" class="btn btn-primary btn-sm go-tp">Перейти в ТП</button>
+    </div>
+    <div id="view-hall" class="view">
+      <div id="machines" class="machines"></div>
+    </div>
+    <div id="view-tp" class="view" hidden>
+      <div id="tp-note" class="tp-note"></div>
+      <div class="key-panel">
+        <label class="toggle">
+          <input id="key" type="checkbox">
+          <span class="slider"></span>
+          <span>Ключ защиты 5г1</span>
+        </label>
+        <span id="key-note" class="control-note">Включается при P act 50 кВт</span>
+      </div>
+      <div id="cells" class="cells"></div>
+      <div class="legend">
+        <span><i class="sw sw-on"></i>Под напряжением</span>
+        <span><i class="sw sw-off"></i>Без напряжения</span>
+        <span><i class="sw sw-target"></i>Ожидаемое действие</span>
+      </div>
+    </div>
+    <div class="charts-wrap">
+      <div class="control-title">Графики показаний (последние 15 минут времени сценария)</div>
+      <div id="charts" class="charts"></div>
+    </div>
+    <div class="steps">
+      <div class="control-title">Регламент запуска</div>
+      <ol id="steps-list"></ol>
+    </div>
+  </section>
+
+  <!-- ЦОД и журнал -->
+  <section class="panel right">
+    <h2>ЦОД</h2>
+    <div class="dc">
+      <div class="dc-signal"><span id="led-dc" class="led"></span><span id="dc-text">Команд нет</span></div>
+      <div class="control-title">Нагрузка ЦОД: <b id="dc-load">0</b> кВт</div>
+      <div class="control-title">P act 5г1</div>
+      <div class="loadbar"><div id="loadbar-fill"></div><span id="loadbar-text">0 кВт</span></div>
+      <div class="marks"><span>0</span><span>50</span><span>200</span><span>600</span><span>1000</span><span>1300</span></div>
+    </div>
+
+    <div class="log-head">
+      <h2>Журнал</h2>
+      <div>
+        <button id="log-clear" class="btn btn-sm">Очистить</button>
+        <button id="log-save" class="btn btn-sm">Скачать</button>
+      </div>
+    </div>
+    <div id="log" class="log" role="log" aria-live="polite"></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Время сценария: <b id="elapsed">00:00</b></span>
+  <span>Ошибок: <b id="errors">0</b></span>
+</footer>
+
+<script src="js/data.js"></script>
+<script src="js/log.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
